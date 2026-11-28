@@ -24,7 +24,7 @@ connectDB();
 
 // Global Middlewares
 app.use(cors({
-  origin: '*',
+  origin: true,
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
@@ -75,8 +75,8 @@ app.use('/api/supplies', supplyRoutes);
 app.use('/api/requests', requestRoutes);
 app.use('/api/seed', seedRoutes);
 
-// Catch-all 404 handler for undefined API routes
-app.use('*', (req: Request, res: Response) => {
+// Catch-all 404 handler for undefined API routes (Express v5 compatible)
+app.use((req: Request, res: Response) => {
   res.status(404).json({
     success: false,
     message: `API endpoint '${req.originalUrl}' does not exist on ReliefGrid BD server.`,
