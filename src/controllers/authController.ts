@@ -1,26 +1,51 @@
 import { Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
-import User, { IUser, UserRole } from '../models/User';
-import { AuthenticatedRequest } from '../middleware/authMiddleware';
+import User, { IUser, USER_ROLES, UserRole } from '../models/User';
+import { AuthenticatedRequest, getJwtSecret } from '../middleware/authMiddleware';
 
 /**
- * Generate signed JWT token
+ * Generate signed JWT token ({ id, email, role }, expires in 7d)
  */
-const generateToken = (id: string, role: string): string => {
-  const secret = process.env.JWT_SECRET || 'reliefgrid_super_secret_jwt_key_2026_bd';
-  return jwt.sign({ id, role }, secret, {
-    expiresIn: '7d',
-  });
+const generateToken = (user: IUser): string => {
+  return jwt.sign(
+    {
+      id: user._id.toString(),
+      email: user.email,
+      role: user.role,
+    },
+    getJwtSecret(),
+    { expiresIn: '7d' }
+  );
 };
+
+const formatUser = (user: IUser) => ({
+  id: user._id.toString(),
+  name: user.name,
+  email: user.email,
+  role: user.role,
+  organizationId: user.organizationId,
+  district: user.district,
+  phone: user.phone,
+  createdAt: user.createdAt,
+  updatedAt: user.updatedAt,
+});
 
 /**
  * @route   POST /api/auth/register
- * @desc    Register a new Disaster Response Coordinator or Admin
+ * @desc    Register a new user, hash password, sign JWT, return { success, token, user }
  * @access  Public
  */
 export const register = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { name, email, password, role = 'coordinator', district, phone } = req.body;
+    const {
+      name,
+      email,
+      password,
+      role = 'VOLUNTEER',
+      organizationId,
+      district,
+      phone,
+    } = req.body;
 
     if (!name || !email || !password) {
       res.status(400).json({
@@ -30,45 +55,46 @@ export const register = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    const cleanEmail = email.toLowerCase().trim();
+    const cleanEmail = String(email).toLowerCase().trim();
 
     // Check if user already exists
     const existingUser = await User.findOne({ email: cleanEmail });
     if (existingUser) {
-      res.status(400).json({
+      res.status(409).json({
         success: false,
         message: 'A user with this email address already exists.',
       });
       return;
     }
 
-    // Validate role
-    const validRole: UserRole = role === 'admin' ? 'admin' : 'coordinator';
+    // Normalize and validate role against allowed RBAC roles
+    const requestedRole = String(role || 'VOLUNTEER').toUpperCase().trim() as UserRole;
+    if (!USER_ROLES.includes(requestedRole)) {
+      res.status(400).json({
+        success: false,
+        message: `Invalid role '${role}'. Allowed roles: ${USER_ROLES.join(', ')}.`,
+      });
+      return;
+    }
 
-    // Create user (password is automatically hashed by Mongoose pre-save hook)
+    // Create user (password hashed automatically via UserSchema pre-save hook with bcryptjs)
     const user: IUser = await User.create({
-      name: name.trim(),
+      name: String(name).trim(),
       email: cleanEmail,
-      password,
-      role: validRole,
-      district: district ? district.trim() : 'National HQ',
-      phone: phone ? phone.trim() : '',
+      password: String(password),
+      role: requestedRole,
+      organizationId: organizationId ? String(organizationId).trim() : undefined,
+      district: district ? String(district).trim() : 'National HQ',
+      phone: phone ? String(phone).trim() : '',
     });
 
-    const token = generateToken(user._id.toString(), user.role);
+    const token = generateToken(user);
 
     res.status(201).json({
       success: true,
-      message: `${validRole === 'admin' ? 'Admin' : 'Coordinator'} registered successfully`,
+      message: `${requestedRole} registered successfully`,
       token,
-      user: {
-        id: user._id.toString(),
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        district: user.district,
-        phone: user.phone,
-      },
+      user: formatUser(user),
     });
   } catch (error) {
     res.status(400).json({
@@ -80,7 +106,7 @@ export const register = async (req: Request, res: Response): Promise<void> => {
 
 /**
  * @route   POST /api/auth/login
- * @desc    Authenticate Coordinator/Admin and return JWT token
+ * @desc    Verify email & password, sign JWT, return { success, token, user }
  * @access  Public
  */
 export const login = async (req: Request, res: Response): Promise<void> => {
@@ -95,9 +121,9 @@ export const login = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    const cleanEmail = email.toLowerCase().trim();
+    const cleanEmail = String(email).toLowerCase().trim();
 
-    // Find user and explicitly select password field
+    // Find user and explicitly select hashed password field
     const user = await User.findOne({ email: cleanEmail }).select('+password');
     if (!user) {
       res.status(401).json({
@@ -107,8 +133,7 @@ export const login = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    // Compare passwords
-    const isMatch = await user.comparePassword(password);
+    const isMatch = await user.comparePassword(String(password));
     if (!isMatch) {
       res.status(401).json({
         success: false,
@@ -117,20 +142,13 @@ export const login = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    const token = generateToken(user._id.toString(), user.role);
+    const token = generateToken(user);
 
     res.status(200).json({
       success: true,
       message: 'Authentication successful',
       token,
-      user: {
-        id: user._id.toString(),
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        district: user.district,
-        phone: user.phone,
-      },
+      user: formatUser(user),
     });
   } catch (error) {
     res.status(500).json({
@@ -143,28 +161,21 @@ export const login = async (req: Request, res: Response): Promise<void> => {
 /**
  * @route   GET /api/auth/me
  * @desc    Get currently authenticated user profile
- * @access  Protected
+ * @access  Protected (verifyToken)
  */
 export const getMe = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     if (!req.user) {
       res.status(401).json({
         success: false,
-        message: 'Not authenticated',
+        message: 'Not authenticated.',
       });
       return;
     }
 
     res.status(200).json({
       success: true,
-      user: {
-        id: req.user._id.toString(),
-        name: req.user.name,
-        email: req.user.email,
-        role: req.user.role,
-        district: req.user.district,
-        phone: req.user.phone,
-      },
+      user: formatUser(req.user),
     });
   } catch (error) {
     res.status(500).json({

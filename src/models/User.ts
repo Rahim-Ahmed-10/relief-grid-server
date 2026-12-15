@@ -1,13 +1,22 @@
 import { Schema, model, Document } from 'mongoose';
 import bcrypt from 'bcryptjs';
 
-export type UserRole = 'coordinator' | 'admin';
+export const USER_ROLES = [
+  'ADMIN',
+  'COORDINATOR',
+  'ORGANIZATION',
+  'VOLUNTEER',
+  'SHELTER_MANAGER',
+] as const;
+
+export type UserRole = (typeof USER_ROLES)[number];
 
 export interface IUser extends Document {
   name: string;
   email: string;
   password?: string;
   role: UserRole;
+  organizationId?: string;
   district?: string;
   phone?: string;
   createdAt: Date;
@@ -36,17 +45,23 @@ const UserSchema = new Schema<IUser>(
       type: String,
       required: [true, 'Password is required'],
       minlength: [6, 'Password must be at least 6 characters long'],
-      select: false, // Don't return password by default in queries
+      select: false, // Never return hashed password by default in queries
     },
     role: {
       type: String,
       enum: {
-        values: ['coordinator', 'admin'],
-        message: '{VALUE} is not a valid role (coordinator, admin)',
+        values: USER_ROLES,
+        message: `{VALUE} is not a valid role (${USER_ROLES.join(', ')})`,
       },
-      default: 'coordinator',
-      lowercase: true,
+      default: 'VOLUNTEER',
+      uppercase: true,
+      trim: true,
       index: true,
+    },
+    organizationId: {
+      type: String,
+      trim: true,
+      default: undefined,
     },
     district: {
       type: String,
@@ -84,7 +99,9 @@ UserSchema.pre('save', async function () {
 });
 
 // Instance method to compare input password with hashed database password
-UserSchema.methods.comparePassword = async function (candidatePassword: string): Promise<boolean> {
+UserSchema.methods.comparePassword = async function (
+  candidatePassword: string
+): Promise<boolean> {
   if (!this.password) return false;
   return bcrypt.compare(candidatePassword, this.password);
 };

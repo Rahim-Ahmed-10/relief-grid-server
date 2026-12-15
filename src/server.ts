@@ -10,6 +10,9 @@ import statsRoutes from './routes/statsRoutes';
 import authRoutes from './routes/authRoutes';
 import supplyRoutes from './routes/supplyRoutes';
 import requestRoutes from './routes/requestRoutes';
+import shelterRoutes from './routes/shelterRoutes';
+import allocationRoutes from './routes/allocationRoutes';
+import userRoutes from './routes/userRoutes';
 import seedRoutes from './routes/seedRoutes';
 
 // Load environment variables
@@ -62,6 +65,19 @@ app.get('/', (_req: Request, res: Response) => {
         list: 'GET /api/requests',
         create: 'POST /api/requests',
       },
+      shelters: {
+        list: 'GET /api/shelters',
+        create: 'POST /api/shelters (ADMIN, COORDINATOR, SHELTER_MANAGER)',
+        update: 'PATCH /api/shelters/:id (ADMIN, COORDINATOR, SHELTER_MANAGER)',
+      },
+      allocations: {
+        list: 'GET /api/allocations (ADMIN, COORDINATOR, ORGANIZATION)',
+        create: 'POST /api/allocations (ADMIN, COORDINATOR, ORGANIZATION)',
+      },
+      users: {
+        list: 'GET /api/users (ADMIN)',
+        update: 'PATCH /api/users/:id (ADMIN)',
+      },
       seed: 'POST /api/seed',
     },
   });
@@ -73,6 +89,10 @@ app.use('/api/stats', statsRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/supplies', supplyRoutes);
 app.use('/api/requests', requestRoutes);
+app.use('/api/relief-requests', requestRoutes);
+app.use('/api/shelters', shelterRoutes);
+app.use('/api/allocations', allocationRoutes);
+app.use('/api/users', userRoutes);
 app.use('/api/seed', seedRoutes);
 
 // Catch-all 404 handler for undefined API routes (Express v5 compatible)

@@ -1,31 +1,43 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
-import User, { IUser } from '../models/User';
+import User, { IUser, UserRole } from '../models/User';
 
 export interface AuthenticatedRequest extends Request {
   user?: IUser;
 }
 
-interface JwtPayload {
+export interface JwtUserPayload {
   id: string;
-  role: string;
+  email: string;
+  role: UserRole;
 }
 
+export const getJwtSecret = (): string => {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    throw new Error('JWT_SECRET environment variable is not configured.');
+  }
+  return secret;
+};
+
 /**
- * Protect route with JWT authentication
+ * Verify JWT Bearer token from Authorization header and attach req.user
  */
-export const protect = async (
+export const verifyToken = async (
   req: AuthenticatedRequest,
   res: Response,
   next: NextFunction
 ): Promise<void> => {
-  let token: string | undefined;
-
   const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    token = authHeader.split(' ')[1];
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.status(401).json({
+      success: false,
+      message: 'Access denied. Authorization Bearer token missing.',
+    });
+    return;
   }
 
+  const token = authHeader.split(' ')[1];
   if (!token) {
     res.status(401).json({
       success: false,
@@ -35,8 +47,7 @@ export const protect = async (
   }
 
   try {
-    const secret = process.env.JWT_SECRET || 'reliefgrid_super_secret_jwt_key_2026_bd';
-    const decoded = jwt.verify(token, secret) as JwtPayload;
+    const decoded = jwt.verify(token, getJwtSecret()) as JwtUserPayload;
 
     const user = await User.findById(decoded.id);
     if (!user) {
@@ -52,25 +63,43 @@ export const protect = async (
   } catch (error) {
     res.status(401).json({
       success: false,
-      message: 'Invalid or expired authentication token.',
+      message:
+        error instanceof jwt.TokenExpiredError
+          ? 'Authentication token has expired.'
+          : 'Invalid authentication token.',
     });
   }
 };
 
 /**
- * Restrict route to admin role only
+ * Role-Based Access Control middleware factory.
+ * Blocks requests whose authenticated user role is not in allowedRoles with 403 Forbidden.
  */
-export const adminOnly = (
-  req: AuthenticatedRequest,
-  res: Response,
-  next: NextFunction
-): void => {
-  if (req.user && req.user.role === 'admin') {
+export const authorizeRoles = (...allowedRoles: UserRole[]) => {
+  const normalizedAllowed = allowedRoles.map((r) => r.toUpperCase() as UserRole);
+
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+    if (!req.user) {
+      res.status(401).json({
+        success: false,
+        message: 'Authentication required.',
+      });
+      return;
+    }
+
+    const userRole = String(req.user.role || '').toUpperCase() as UserRole;
+    if (!normalizedAllowed.includes(userRole)) {
+      res.status(403).json({
+        success: false,
+        message: `Forbidden. Role '${userRole}' is not authorized to perform this action. Allowed roles: ${normalizedAllowed.join(', ')}.`,
+      });
+      return;
+    }
+
     next();
-  } else {
-    res.status(403).json({
-      success: false,
-      message: 'Forbidden. Admin privileges required.',
-    });
-  }
+  };
 };
+
+// Backwards-compatible aliases
+export const protect = verifyToken;
+export const adminOnly = authorizeRoles('ADMIN');

@@ -5,6 +5,7 @@ import {
   updateIncident,
   getIncidentById,
 } from '../controllers/incidentController';
+import { verifyToken, authorizeRoles } from '../middleware/authMiddleware';
 
 const router = Router();
 
@@ -14,6 +15,6 @@ router.route('/')
 
 router.route('/:id')
   .get(getIncidentById)
-  .patch(updateIncident);
+  .patch(verifyToken, authorizeRoles('ADMIN', 'COORDINATOR'), updateIncident);
 
 export default router;

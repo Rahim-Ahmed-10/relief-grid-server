@@ -4,6 +4,7 @@ import {
   createEmergencyRequest,
   updateEmergencyRequest,
 } from '../controllers/requestController';
+import { verifyToken, authorizeRoles } from '../middleware/authMiddleware';
 
 const router = Router();
 
@@ -12,6 +13,6 @@ router.route('/')
   .post(createEmergencyRequest);
 
 router.route('/:id')
-  .patch(updateEmergencyRequest);
+  .patch(verifyToken, authorizeRoles('ADMIN', 'COORDINATOR'), updateEmergencyRequest);
 
 export default router;
